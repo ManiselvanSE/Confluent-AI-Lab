@@ -25,12 +25,115 @@ anyone with their own key; nothing in the lab requires it.
 > profile, `qwen2.5:1.5b`): all three stages, the revoke, the PII guard, the per-identity
 > token budget and the token metrics.
 >
-> **Start here:** deploy with the step-by-step guide [`docs/DEPLOY.md`](docs/DEPLOY.md), then
-> [explore the running lab](#explore-the-running-lab). New to Flink or AI? Read the visual guide
+> **Start here:** the [Quick start](#quick-start-set-up-and-run-the-end-to-end-flow) below (set up and run the
+> end-to-end flow), or the step-by-step guide [`docs/DEPLOY.md`](docs/DEPLOY.md). New to Flink or AI? Read the visual guide
 > [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Explore the vector database:
 > [`docs/MONGODB-PLAYGROUND.md`](docs/MONGODB-PLAYGROUND.md); add a policy document:
 > [`docs/ADD-POLICY.md`](docs/ADD-POLICY.md). What a production build adds:
 > [Lab vs production design](#lab-vs-production-design).
+
+---
+
+## Quick start: set up and run the end-to-end flow
+
+About **10 minutes of installs (once)**, **~22 minutes to deploy**, **~6 minutes to verify**. The
+step-by-step version with checks and fixes for each step is [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
+### 1. Install the tools (once)
+
+- **Docker Desktop**, with *Settings → Resources → Memory* set to **12 GiB minimum, 18+ recommended**.
+- Command-line tools and the local model server (macOS, [Homebrew](https://brew.sh)):
+  ```bash
+  brew install kind kubectl helm jq ollama
+  brew services start ollama
+  ollama pull qwen2.5:7b && ollama pull qwen2.5:1.5b && ollama pull nomic-embed-text
+  ```
+  Linux: see [Prerequisites](#prerequisites) and [Running on a VM](#running-on-a-vm).
+
+### 2. Get the lab
+
+```bash
+git clone https://github.com/ManiselvanSE/Confluent-AI-Lab.git
+cd Confluent-AI-Lab/cp-flink-fraud-detection-rag      # every command below runs from here
+```
+
+Optional, for the better 7B model when Docker has under 18 GiB: `echo 'OLLAMA_MODEL=qwen2.5:7b' > local.env`.
+
+### 3. Deploy (~22 minutes)
+
+```bash
+./scripts/00-preflight.sh     # checks tools, Docker memory, Ollama; picks the memory profile
+./scripts/01-cluster.sh       # kind cluster + namespaces
+./scripts/02-operators.sh     # cert-manager, CFK, Flink operator
+./scripts/03-platform.sh      # Kafka (KRaft) + Schema Registry
+./scripts/04-cmf.sh           # Confluent Manager for Apache Flink + environment + compute pool
+./scripts/05-mongo.sh         # MongoDB Atlas Local (vector search)
+./scripts/06-gateway.sh       # agentgateway + local models
+./scripts/07-data.sh          # topics + schemas, policy corpus in MongoDB, claims generator
+./scripts/08-detect.sh        # stage 1: Flink SQL anomaly detection (waits for a Naples spike)
+./scripts/09-pipeline.sh      # stages 2 + 3: RAG enricher and the LLM verdict agent
+```
+
+Each script checks its own result and is safe to re-run. Details and timings: [Setup](#setup).
+
+### 4. Verify (~6 minutes)
+
+```bash
+./scripts/verify.sh           # 16 checks; waits through one Naples spike and tries the revoke
+```
+
+It must end with `verify: all checks passed`.
+
+### 5. Run the end-to-end flow
+
+A burst of claims (the **Naples spike**) arrives every 4–5 minutes; verdicts follow about a
+minute later. Open two terminals and three browser tabs:
+
+| Window | Command / URL |
+|---|---|
+| Terminal A: ground truth | `kubectl -n flink logs -f deploy/claims-generator \| grep -E 'SPIKE\|INJECTED'` (each injected claim with its expected verdict) |
+| Terminal B: live verdicts | `./scripts/watch-verdicts.sh` |
+| Kafka topics and messages | `./scripts/kafka-ui.sh`, then http://localhost:8085 |
+| Flink jobs | http://localhost:8080 |
+| AI gateway | http://localhost:15000/ui |
+
+Then follow the flow, stage by stage:
+
+```bash
+# Stage 1 (detect): only the anomalous city's claims reach claims-flagged (Ctrl-C to stop)
+TOPIC=claims-flagged ./scripts/watch-verdicts.sh
+
+# Stages 1-3 for ONE claim: topics, RAG query + embedding, MongoDB chunks, LLM prompt,
+# raw model answer, guardrail, final verdict (Enter advances a step)
+PAUSE=1 ./scripts/explain-claim.sh INELIGIBLE_ITEMS
+./scripts/explain-claim.sh --list INELIGIBLE_ITEMS    # pick another: pass its CLM-... id
+
+# The same claim across the topics, compact
+./scripts/trace-claim.sh
+
+# Claims without a verdict (e.g. an SSN in the text, blocked by the gateway's PII guard)
+TOPIC=claims-dlq ./scripts/watch-verdicts.sh
+
+# Governance: tokens per workload, then revoke the agent's LLM access live, and restore it
+./scripts/token-usage.sh
+./scripts/gateway-policy.sh revoke     # verdicts stop; claims go to claims-dlq as POLICY_DENIED
+./scripts/gateway-policy.sh grant
+```
+
+More: [Explore the running lab](#explore-the-running-lab), the vector database in
+[`docs/MONGODB-PLAYGROUND.md`](docs/MONGODB-PLAYGROUND.md), adding a policy in
+[`docs/ADD-POLICY.md`](docs/ADD-POLICY.md).
+
+### 6. Reset, restart, tear down
+
+```bash
+./scripts/gateway-policy.sh grant                           # make sure access is restored
+kubectl -n flink rollout restart deploy/claims-generator    # fresh spike cycle (first spike ~3.5 min later)
+./scripts/99-teardown.sh                                    # delete everything
+```
+
+After a laptop restart, Docker Desktop brings the cluster back by itself in a few minutes; see
+[`docs/DEPLOY.md`](docs/DEPLOY.md#after-a-laptop-restart).
 
 ---
 
