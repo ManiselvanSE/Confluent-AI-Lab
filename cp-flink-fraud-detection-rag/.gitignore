@@ -1,0 +1,7 @@
+# offline bundles are multi-GB build outputs (scripts/90-bundle-images.sh)
+bundle*/
+dist/
+agent/target/
+__pycache__/
+.DS_Store
+local.env

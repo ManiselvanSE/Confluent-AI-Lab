@@ -1,0 +1,114 @@
+# Confluent Platform 8.4.1 -- "slim" laptop profile.
+# NOTE: memory requests are ${PLACEHOLDERS} set per LAB_PROFILE in scripts/lib.sh.
+# Apply with scripts/03-platform.sh (it renders them), not kubectl apply -f.
+#
+# One KRaft controller, one broker, one Schema Registry, PLAINTEXT throughout.
+#
+# Why no TLS/SASL/RBAC: the governance story this lab tells is told by
+# agentgateway revoking the agent's LLM access, not by Kafka ACLs. Carrying the
+# full MDS+LDAP+TLS stack from the AWS lab would cost ~6 GiB and roughly half
+# the setup failure modes, to secure a cluster that lives inside one kind node
+# on one laptop. The secure variant lives in platform/cp-core-secure.yaml.
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: KRaftController
+metadata:
+  name: kraftcontroller
+  namespace: confluent
+spec:
+  replicas: 1
+  image:
+    application: confluentinc/cp-server:8.4.1
+    init: confluentinc/confluent-init-container:3.4.0
+  dataVolumeCapacity: 8Gi
+  podTemplate:
+    resources:
+      requests: { cpu: "200m", memory: ${KRAFT_MEM_REQ} }
+      limits:   { memory: 1Gi }
+  configOverrides:
+    jvm:
+      - -Xms512m
+      - -Xmx512m
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: Kafka
+metadata:
+  name: kafka
+  namespace: confluent
+spec:
+  replicas: 1
+  image:
+    application: confluentinc/cp-server:8.4.1
+    init: confluentinc/confluent-init-container:3.4.0
+  dataVolumeCapacity: 20Gi
+  podTemplate:
+    resources:
+      requests: { cpu: "500m", memory: ${KAFKA_MEM_REQ} }
+      limits:   { memory: 2Gi }
+  listeners:
+    internal: {}
+    external:
+      externalAccess:
+        type: nodePort
+        nodePort:
+          # Must be 'localhost': this is the address CFK writes into
+          # advertised.listeners, and the only client that uses the external
+          # listener is a producer/consumer on the Mac itself, reaching the
+          # broker through the kind port mapping.
+          host: localhost
+          # bootstrap -> 30092, broker-0 -> 30093. Both are mapped 1:1 to the
+          # host in kind/cluster.yaml; see the comment there for why 1:1.
+          nodePortOffset: 30092
+  configOverrides:
+    jvm:
+      - -Xms1g
+      - -Xmx1g
+    server:
+      # Every one of these defaults to 3. With a single broker, a topic that
+      # cannot reach its replication factor is simply never created, and the
+      # component that needs it hangs in a retry loop with no clear error.
+      - offsets.topic.replication.factor=1
+      - transaction.state.log.replication.factor=1
+      - transaction.state.log.min.isr=1
+      - confluent.license.topic.replication.factor=1
+      - confluent.metadata.topic.replication.factor=1
+      - confluent.balancer.topic.replication.factor=1
+      - confluent.security.event.logger.exporter.kafka.topic.replicas=1
+      - confluent.tier.metadata.replication.factor=1
+      - default.replication.factor=1
+      - min.insync.replicas=1
+      # Self-balancing has nothing to balance on one broker and costs a
+      # background thread pool plus its own topics.
+      - confluent.balancer.enable=false
+      # Lab topics are created by the pipeline scripts with explicit configs.
+      - auto.create.topics.enable=false
+  dependencies:
+    kRaftController:
+      clusterRef:
+        name: kraftcontroller
+      controllerListener: {}
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: SchemaRegistry
+metadata:
+  name: schemaregistry
+  namespace: confluent
+spec:
+  replicas: 1
+  image:
+    application: confluentinc/cp-schema-registry:8.4.1
+    init: confluentinc/confluent-init-container:3.4.0
+  podTemplate:
+    resources:
+      requests: { cpu: "200m", memory: ${SR_MEM_REQ} }
+      limits:   { memory: 1Gi }
+  configOverrides:
+    jvm:
+      - -Xms512m
+      - -Xmx512m
+    server:
+      # The _schemas topic has the same single-broker problem as above.
+      - kafkastore.topic.replication.factor=1
+  dependencies:
+    kafka:
+      bootstrapEndpoint: kafka.confluent.svc.cluster.local:9071

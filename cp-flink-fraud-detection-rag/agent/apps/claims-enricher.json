@@ -1,0 +1,40 @@
+{
+  "apiVersion": "cmf.confluent.io/v1",
+  "kind": "FlinkApplication",
+  "metadata": { "name": "claims-enricher" },
+  "spec": {
+    "image": "cp-fraud-lab/claims-enricher:0.1.0",
+    "flinkVersion": "v2_3",
+    "serviceAccount": "flink",
+    "flinkConfiguration": {
+      "taskmanager.numberOfTaskSlots": "1",
+      "execution.checkpointing.interval": "10s",
+      "state.checkpoints.dir": "file:///tmp/flink-checkpoints"
+    },
+    "jobManager": { "resource": { "memory": "1024m", "cpu": 0.3 } },
+    "taskManager": { "resource": { "memory": "1024m", "cpu": 0.5 } },
+    "podTemplate": {
+      "spec": {
+        "containers": [{
+          "name": "flink-main-container",
+          "imagePullPolicy": "Never",
+          "env": [
+            { "name": "MONGO_USER", "valueFrom": { "secretKeyRef": { "name": "mongo-credentials", "key": "username" } } },
+            { "name": "MONGO_PASSWORD", "valueFrom": { "secretKeyRef": { "name": "mongo-credentials", "key": "password" } } },
+            { "name": "MONGO_URI", "value": "mongodb://$(MONGO_USER):$(MONGO_PASSWORD)@mongodb.mongodb.svc.cluster.local:27017/?directConnection=true" },
+            { "name": "GATEWAY_URL", "value": "http://agentgateway.agentgateway-system.svc.cluster.local:3000" },
+            { "name": "AGENT_ID", "value": "claims-enricher" },
+            { "name": "TOP_K", "value": "4" }
+          ]
+        }]
+      }
+    },
+    "job": {
+      "jarURI": "local:///opt/flink/usrlib/fraud-jobs.jar",
+      "entryClass": "io.confluent.lab.fraud.enrich.ClaimsEnricherJob",
+      "state": "running",
+      "parallelism": 1,
+      "upgradeMode": "stateless"
+    }
+  }
+}

@@ -1,0 +1,32 @@
+# Flink SQL catalog: makes Kafka topics (with Schema Registry schemas) visible
+# to Flink SQL as tables, as  fraud_catalog.claims_db.<topic>.
+#
+# PLAINTEXT and no SR auth, matching the lab's security posture (README).
+# ddlEnvironments lets statements in fraud-env CREATE TABLE in this database,
+# which creates the backing topic and registers its schema.
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: FlinkKafkaCatalog
+metadata:
+  name: fraud-catalog
+  namespace: confluent
+spec:
+  flinkEnvironment: fraud-env
+  cmfRestClassRef: { name: default, namespace: confluent }
+  srInstance:
+    connectionConfig:
+      schema.registry.url: http://schemaregistry.confluent.svc.cluster.local:8081
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: FlinkKafkaDatabase
+metadata:
+  name: claims-db
+  namespace: confluent
+spec:
+  flinkEnvironment: fraud-env
+  cmfRestClassRef: { name: default, namespace: confluent }
+  catalogRef: { name: fraud-catalog }
+  kafkaCluster:
+    connectionConfig:
+      bootstrap.servers: kafka.confluent.svc.cluster.local:9071
+  ddlEnvironments: [fraud-env]

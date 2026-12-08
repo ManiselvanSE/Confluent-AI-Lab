@@ -1,0 +1,63 @@
+# The FEMA claims generator (continuous) and the MongoDB policy seeder (one-shot).
+# Image is built locally and loaded into kind by scripts/07-data.sh.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: claims-generator
+  namespace: flink
+  labels: { lab: cp-fraud-lab }
+spec:
+  replicas: 1
+  # Recreate, not RollingUpdate: two generators overlapping during a rollout double
+  # every city's claim volume for a moment, which stage 1 rightly flags as an anomaly.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: claims-generator }
+  template:
+    metadata:
+      labels: { app: claims-generator }
+    spec:
+      containers:
+        - name: generator
+          image: cp-fraud-lab/claims-tools:0.1.0
+          imagePullPolicy: Never
+          command: ["python", "generator.py"]
+          env:
+            - { name: RATE,          value: "6" }    # normal claims/s over 12 cities
+            - { name: WARMUP_S,      value: "200" }  # stage 1 needs ~8 windows of history per city
+            - { name: SPIKE_EVERY_S, value: "240" }  # the Naples spike, every 4-5 min (> stage 1 training window)
+            - { name: SPIKE_SECONDS, value: "12" }   # inside one 20 s window
+          resources:
+            requests: { cpu: "50m",  memory: 64Mi }
+            limits:   { cpu: "500m", memory: 256Mi }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-policies
+  namespace: flink
+  labels: { lab: cp-fraud-lab }
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: seed
+          image: cp-fraud-lab/claims-tools:0.1.0
+          imagePullPolicy: Never
+          command: ["python", "seed_policies.py"]
+          env:
+            - name: MONGO_USER
+              valueFrom: { secretKeyRef: { name: mongo-credentials, key: username } }
+            - name: MONGO_PASSWORD
+              valueFrom: { secretKeyRef: { name: mongo-credentials, key: password } }
+            - name: MONGO_URI
+              value: mongodb://$(MONGO_USER):$(MONGO_PASSWORD)@mongodb.mongodb.svc.cluster.local:27017/?directConnection=true
+            # embeds through agentgateway (embed-model alias) as identity rag-indexer
+            - { name: GATEWAY_URL, value: "http://agentgateway.agentgateway-system.svc.cluster.local:3000" }
+          resources:
+            requests: { cpu: "100m", memory: 128Mi }
+            limits:   { cpu: "1",    memory: 512Mi }

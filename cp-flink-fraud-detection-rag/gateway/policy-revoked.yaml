@@ -1,0 +1,99 @@
+# THE REVOKE.
+#
+# This is the entire governance demo: one ConfigMap, one changed rule.
+#
+#   kubectl apply -f gateway/policy-revoked.yaml
+#
+# What does NOT happen: no image rebuild, no Flink job redeploy, no pod restart,
+# no change to the agent's code or configuration, nobody touching the agent team's
+# repo. agentgateway watches the mounted file, reloads the `llm` block in place,
+# and the agent's very next call gets HTTP 403.
+#
+# Restore with: kubectl apply -f gateway/agentgateway.yaml
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agentgateway-config
+  namespace: agentgateway-system
+  labels: { lab: cp-fraud-lab, policy-state: revoked }
+data:
+  config.yaml: |
+    # yaml-language-server: $schema=https://agentgateway.dev/schema/config
+
+    config:
+      adminAddr: "0.0.0.0:15000"
+      # Token metrics (agentgateway_gen_ai_client_token_usage) labelled with the
+      # calling workload, so consumption is attributed per identity (reference design).
+      metrics:
+        fields:
+          add:
+            agent_identity: 'request.headers["x-agent-id"]'
+
+    llm:
+      policies:
+        # Token budget per identity (reference design): each x-agent-id gets its own bucket;
+        # over budget -> HTTP 429. Lab value 2M tokens/hour (the reference design's 200k/hour
+        # would trip after ~4 Naples spikes with the local model's prompts).
+        localRateLimit:
+          - type: tokens
+            maxTokens: 2000000
+            tokensPerFill: 2000000
+            fillInterval: 1h
+            key: 'request.headers["x-agent-id"]'
+        authorization:
+          rules:
+            # REVOKED by the platform team: the fraud-verdict agent loses LLM
+            # access. A `deny` rule is evaluated before any `require` and
+            # short-circuits. Retrieval identities keep working -- the revoke
+            # is targeted at one agent, not a gateway outage.
+            #
+            # The agent identity is still asserted and still logged; it is the
+            # authorization decision that changed. The agent is not broken or
+            # misconfigured, it is denied.
+            - deny: 'request.headers["x-agent-id"] == "fraud-verdict-agent"'
+            - require: 'request.headers["x-agent-id"] in ["fraud-verdict-agent", "claims-enricher", "rag-indexer"]'
+
+      models:
+        - name: fraud-model
+          provider: openAI
+          params:
+            model: "$LLM_MODEL"
+            baseUrl: "$LLM_BASE_URL"
+            apiKey: "$LLM_API_KEY"
+          # PII guard (reference design): SSNs and card numbers never leave through the gateway --
+          # rejected with 422 before the model sees them (the agent routes the claim
+          # to claims-dlq as PII_BLOCKED); masked if a model ever returns them.
+          guardrails:
+            request:
+              - regex:
+                  action: reject
+                  rules: [ { builtin: ssn }, { builtin: creditCard } ]
+                rejection:
+                  status: 422
+                  headers: { set: { content-type: "application/json" } }
+                  body: '{"error":{"message":"PII detected in request -- blocked by platform policy","code":"pii_detected"}}'
+            response:
+              - regex:
+                  action: mask
+                  rules: [ { builtin: ssn }, { builtin: creditCard }, { builtin: email } ]
+        - name: embed-model
+          provider: openAI
+          params:
+            model: "$EMBED_MODEL"
+            baseUrl: "$EMBED_BASE_URL"
+            apiKey: "ollama"
+          # Same PII guard: a narrative with an SSN is not embedded either.
+          guardrails:
+            request:
+              - regex:
+                  action: reject
+                  rules: [ { builtin: ssn }, { builtin: creditCard } ]
+                rejection:
+                  status: 422
+                  headers: { set: { content-type: "application/json" } }
+                  body: '{"error":{"message":"PII detected in request -- blocked by platform policy","code":"pii_detected"}}'
+            response:
+              - regex:
+                  action: mask
+                  rules: [ { builtin: ssn }, { builtin: creditCard }, { builtin: email } ]

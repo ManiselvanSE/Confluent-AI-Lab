@@ -1,0 +1,56 @@
+# kind cluster for the CP Flink AI fraud-detection lab.
+#
+# Single node on purpose: every extra node is another kubelet + containerd + CNI
+# copy of the same images, and the lab's budget is laptop RAM, not scheduling
+# realism. Flink parallelism is set per job, so one node loses us nothing.
+#
+# Host ports are mapped straight through to fixed NodePorts so the lab guide can
+# print stable URLs (localhost:8080, localhost:9092) instead of asking every
+# attendee to run their own `kubectl port-forward` and track a random port.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: cp-fraud-lab
+
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      # Do NOT patch nodeRegistration.taints here. kind removes the
+      # control-plane taint itself on a single-node cluster, and if the patch
+      # has already removed it, kind's own `kubectl taint ... -` fails and the
+      # whole cluster creation aborts.
+      #
+      # The default kubelet eviction thresholds assume a dedicated machine. On a
+      # laptop that is also running Docker Desktop, a browser and Slack, the
+      # default 10% nodefs threshold evicts Flink TaskManagers mid-demo. Lower it
+      # and raise the pod cap for the per-statement Flink clusters.
+      - |
+        kind: KubeletConfiguration
+        maxPods: 250
+        evictionHard:
+          memory.available: "200Mi"
+          nodefs.available: "5%"
+          imagefs.available: "5%"
+    extraPortMappings:
+      # --- control planes -------------------------------------------------
+      - { containerPort: 30080, hostPort: 8080, protocol: TCP }   # CMF REST + web UI
+      - { containerPort: 30081, hostPort: 8081, protocol: TCP }   # Schema Registry
+      # --- data planes ----------------------------------------------------
+      # Kafka is mapped 1:1 on purpose. CFK advertises the external listener as
+      # localhost:<nodePort>, and a client that connects to the bootstrap is then
+      # redirected to the per-broker port by that exact number. Remapping 30092
+      # to a prettier 9092 would make the bootstrap work and every subsequent
+      # produce/fetch fail against a closed port.
+      - { containerPort: 30092, hostPort: 30092, protocol: TCP }  # Kafka bootstrap
+      - { containerPort: 30093, hostPort: 30093, protocol: TCP }  # Kafka broker-0
+      - { containerPort: 30017, hostPort: 27017, protocol: TCP }  # MongoDB
+      # --- the governance seam --------------------------------------------
+      - { containerPort: 30300, hostPort: 3000, protocol: TCP }   # agentgateway LLM proxy
+      - { containerPort: 30150, hostPort: 15000, protocol: TCP }  # agentgateway admin/UI
+
+# containerd: the lab preloads images with `kind load image-archive`, so pods
+# must never go to a registry for a tag we already have. Enforced per-pod with
+# imagePullPolicy, but this keeps the node honest if a manifest forgets.
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"

@@ -1,0 +1,50 @@
+# OPTIONAL Kafka dashboard: Kafbat Kafka UI (open source, Apache 2.0).
+# Topics, partitions, messages (decodes Schema Registry JSON), consumer groups + lag,
+# schemas. Deployed and opened by scripts/kafka-ui.sh at http://localhost:8085.
+#
+# Not part of the core lab: Confluent Control Center needs several GB plus Prometheus,
+# which the laptop profiles can't spare; this UI uses ~300 MiB.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-ui
+  namespace: confluent
+  labels: { lab: cp-fraud-lab }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: kafka-ui }
+  template:
+    metadata:
+      labels: { app: kafka-ui }
+    spec:
+      containers:
+        - name: kafka-ui
+          image: ghcr.io/kafbat/kafka-ui:v1.5.1
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - { name: KAFKA_CLUSTERS_0_NAME, value: cp-fraud-lab }
+            - { name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS, value: "kafka.confluent.svc.cluster.local:9071" }
+            - { name: KAFKA_CLUSTERS_0_SCHEMAREGISTRY, value: "http://schemaregistry.confluent.svc.cluster.local:8081" }
+            - { name: DYNAMIC_CONFIG_ENABLED, value: "false" }
+            - { name: JAVA_OPTS, value: "-Xms128m -Xmx384m" }
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m,  memory: 256Mi }
+            limits:   { cpu: "1",  memory: 768Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-ui
+  namespace: confluent
+  labels: { lab: cp-fraud-lab }
+spec:
+  selector: { app: kafka-ui }
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }

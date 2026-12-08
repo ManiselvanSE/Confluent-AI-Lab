@@ -1,0 +1,40 @@
+# Fixed NodePorts for the services the lab guide gives stable localhost URLs for.
+#
+# CFK and the CMF chart create ClusterIP services. Rather than edit those (and
+# fight the operators, which reconcile them back), add sibling NodePort services
+# that select the same pods. kind maps these to the host in kind/cluster.yaml.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: schemaregistry-nodeport
+  namespace: confluent
+  labels: { lab: cp-fraud-lab }
+spec:
+  type: NodePort
+  selector:
+    app: schemaregistry
+    # CFK labels every pod it owns with the CR name; without this a NodePort
+    # could also select an unrelated pod that happens to carry app=schemaregistry.
+    confluent-platform: "true"
+  ports:
+    - name: external
+      port: 8081
+      targetPort: 8081
+      nodePort: 30081
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cmf-nodeport
+  namespace: confluent
+  labels: { lab: cp-fraud-lab }
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: confluent-manager-for-apache-flink   # must match the CMF chart pod label (same selector as cmf-service)
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      nodePort: 30080

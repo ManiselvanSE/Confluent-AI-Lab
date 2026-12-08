@@ -1,0 +1,189 @@
+# agentgateway in standalone mode -- the governance seam of the lab.
+#
+# Every LLM call the Flink Agent makes goes through this proxy. The agent holds
+# no API key and does not know which LLM it is using: it points at
+# http://agentgateway.agentgateway-system.svc.cluster.local:3000 and asks for "fraud-model".
+# agentgateway picks the backend (local Ollama by default, or Claude) and attaches
+# any credential on the way out. That is what makes the revoke -- and a provider
+# swap -- possible without touching the agent.
+#
+# Standalone mode (one config file) is used rather than the Kubernetes control
+# plane (Gateway API CRDs + controller) on purpose: the whole policy is ~15
+# legible lines in a single ConfigMap, so the revoke is one `kubectl apply` the
+# reader can follow at a glance.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agentgateway-config
+  namespace: agentgateway-system
+  labels: { lab: cp-fraud-lab, policy-state: granted }
+data:
+  config.yaml: |
+    # yaml-language-server: $schema=https://agentgateway.dev/schema/config
+
+    # Startup-only settings. Changing anything in this block needs a pod
+    # restart; everything under `llm:` below reloads live.
+    config:
+      adminAddr: "0.0.0.0:15000"
+      # Token metrics (agentgateway_gen_ai_client_token_usage) labelled with the
+      # calling workload, so consumption is attributed per identity (reference design).
+      metrics:
+        fields:
+          add:
+            agent_identity: 'request.headers["x-agent-id"]'
+
+    llm:
+      policies:
+        # Token budget per identity (reference design): each x-agent-id gets its own bucket;
+        # over budget -> HTTP 429. Lab value 2M tokens/hour (the reference design's 200k/hour
+        # would trip after ~4 Naples spikes with the local model's prompts).
+        localRateLimit:
+          - type: tokens
+            maxTokens: 2000000
+            tokensPerFill: 2000000
+            fillInterval: 1h
+            key: 'request.headers["x-agent-id"]'
+        authorization:
+          rules:
+            # THE GOVERNANCE RULE.
+            #
+            # `require` fails closed: if the expression is false OR cannot be
+            # evaluated at all, the request is denied. A `deny` rule that errors
+            # fails OPEN, which is the wrong default for an access grant.
+            #
+            # The platform team revokes the agent's LLM access by replacing this
+            # file with gateway/policy-revoked.yaml. agentgateway watches the
+            # mounted file and reloads in place -- no pod restart, no image
+            # rebuild, no Flink job redeploy.
+            #
+            # Three workload identities may call models: the verdict agent
+            # (chat), stage 2's enricher and the policy indexer (embeddings).
+            - require: 'request.headers["x-agent-id"] in ["fraud-verdict-agent", "claims-enricher", "rag-indexer"]'
+
+      models:
+        # ONE model alias, any OpenAI-compatible backend. The agent always asks
+        # for "fraud-model"; which LLM answers is decided here, by the platform
+        # team, from the ConfigMap llm-provider (scripts/06-gateway.sh):
+        #   ollama     LLM_BASE_URL=http://host.docker.internal:11434/v1  (default)
+        #   anthropic  LLM_BASE_URL=https://api.anthropic.com/v1
+        # Values are expanded from the container env at startup, so switching
+        # provider restarts the gateway; policy changes below do not.
+        - name: fraud-model
+          provider: openAI
+          params:
+            model: "$LLM_MODEL"
+            baseUrl: "$LLM_BASE_URL"
+            apiKey: "$LLM_API_KEY"   # Secret llm-api-key; a placeholder for Ollama
+          # PII guard (reference design): SSNs and card numbers never leave through the gateway --
+          # rejected with 422 before the model sees them (the agent routes the claim
+          # to claims-dlq as PII_BLOCKED); masked if a model ever returns them.
+          guardrails:
+            request:
+              - regex:
+                  action: reject
+                  rules: [ { builtin: ssn }, { builtin: creditCard } ]
+                rejection:
+                  status: 422
+                  headers: { set: { content-type: "application/json" } }
+                  body: '{"error":{"message":"PII detected in request -- blocked by platform policy","code":"pii_detected"}}'
+            response:
+              - regex:
+                  action: mask
+                  rules: [ { builtin: ssn }, { builtin: creditCard }, { builtin: email } ]
+        # Embeddings for stage 2's policy RAG. Always a local model (Anthropic
+        # has no embeddings API): Ollama nomic-embed-text, 768 dims.
+        - name: embed-model
+          provider: openAI
+          params:
+            model: "$EMBED_MODEL"
+            baseUrl: "$EMBED_BASE_URL"
+            apiKey: "ollama"
+          # Same PII guard: a narrative with an SSN is not embedded either.
+          guardrails:
+            request:
+              - regex:
+                  action: reject
+                  rules: [ { builtin: ssn }, { builtin: creditCard } ]
+                rejection:
+                  status: 422
+                  headers: { set: { content-type: "application/json" } }
+                  body: '{"error":{"message":"PII detected in request -- blocked by platform policy","code":"pii_detected"}}'
+            response:
+              - regex:
+                  action: mask
+                  rules: [ { builtin: ssn }, { builtin: creditCard }, { builtin: email } ]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agentgateway
+  namespace: agentgateway-system
+  labels: { lab: cp-fraud-lab }
+spec:
+  selector:
+    app: agentgateway
+  ports:
+    # agentgateway's llm mode binds 4000; the lab exposes it as 3000.
+    - { name: llm,   port: 3000,  targetPort: 4000 }
+    - { name: admin, port: 15000, targetPort: 15000 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agentgateway-nodeport
+  namespace: agentgateway-system
+  labels: { lab: cp-fraud-lab }
+spec:
+  type: NodePort
+  selector:
+    app: agentgateway
+  ports:
+    - { name: llm,   port: 3000,  targetPort: 4000,  nodePort: 30300 }
+    - { name: admin, port: 15000, targetPort: 15000, nodePort: 30150 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentgateway
+  namespace: agentgateway-system
+  labels: { lab: cp-fraud-lab }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: agentgateway }
+  template:
+    metadata:
+      labels: { app: agentgateway }
+      # Deliberately NO config checksum annotation here. The usual pattern rolls
+      # the pod when the ConfigMap changes; that would defeat the whole point of
+      # the demo, which is that the policy takes effect WITHOUT a restart.
+    spec:
+      containers:
+        - name: agentgateway
+          image: cr.agentgateway.dev/agentgateway:v1.7.0
+          args: ["-f", "/config/config.yaml"]
+          ports:
+            - { name: llm,   containerPort: 4000 }   # llm mode default bind
+            - { name: ready, containerPort: 15021 }
+            - { name: admin, containerPort: 15000 }
+          # LLM_MODEL / LLM_BASE_URL from the ConfigMap, LLM_API_KEY from the
+          # Secret -- both written by scripts/06-gateway.sh for LLM_PROVIDER.
+          envFrom:
+            - configMapRef: { name: llm-provider }
+            - secretRef:    { name: llm-api-key }
+          volumeMounts:
+            - { name: config, mountPath: /config }
+          readinessProbe:
+            # Readiness lives on its own listener (15021); /healthz on the
+            # admin port 15000 is a 404 in v1.7.0.
+            httpGet: { path: /healthz/ready, port: 15021 }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            requests: { cpu: "50m",  memory: 64Mi }
+            limits:   { cpu: "500m", memory: 256Mi }
+      volumes:
+        - name: config
+          configMap:
+            name: agentgateway-config

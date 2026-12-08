@@ -1,0 +1,113 @@
+# MongoDB Atlas Local -- the RAG store for stage 2.
+#
+# Image choice matters: this is `mongodb-atlas-local`, NOT `mongo:7`.
+# `$vectorSearch` and `$search` are Atlas Search features and simply do not
+# exist in MongoDB Community, so a plain `mongo:7` cannot serve the retrieval
+# stage at all. Atlas Local bundles mongod + mongot (the search process) and
+# auto-initialises a single-node replica set, which Atlas Search requires.
+#
+# The cost is memory: mongot is a JVM, so budget ~1.5 GiB for this pod.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb
+  namespace: mongodb
+  labels: { lab: cp-fraud-lab }
+spec:
+  selector:
+    app: mongodb
+  ports:
+    - { name: mongo, port: 27017, targetPort: 27017 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb-nodeport
+  namespace: mongodb
+  labels: { lab: cp-fraud-lab }
+spec:
+  type: NodePort
+  selector:
+    app: mongodb
+  ports:
+    - { name: mongo, port: 27017, targetPort: 27017, nodePort: 30017 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongodb
+  namespace: mongodb
+  labels: { lab: cp-fraud-lab }
+spec:
+  serviceName: mongodb
+  replicas: 1
+  selector:
+    matchLabels: { app: mongodb }
+  template:
+    metadata:
+      labels: { app: mongodb }
+    spec:
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: mongodb
+          image: mongodb/mongodb-atlas-local:8.0.12
+          ports:
+            - { name: mongo, containerPort: 27017 }
+          env:
+            # Created by scripts/05-mongo.sh (override with MONGO_USER/MONGO_PASSWORD).
+            # Only read on FIRST start, when /data/db is empty: changing the Secret
+            # later does not change the password of an existing volume.
+            - name: MONGODB_INITDB_ROOT_USERNAME
+              valueFrom:
+                secretKeyRef: { name: mongo-credentials, key: username }
+            - name: MONGODB_INITDB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: mongo-credentials, key: password }
+          volumeMounts:
+            - { name: data,   mountPath: /data/db }
+            # Atlas Local writes the replica-set keyfile here on first start. If it is
+            # not persisted, the first pod restart finds an auth-enabled database with
+            # no keyfile and crash-loops ("Unable to acquire security key").
+            - { name: config, mountPath: /data/configdb }
+            # mongot (the search engine behind $vectorSearch) keeps its index state here.
+            # Unpersisted, a pod restart (e.g. a laptop reboot) silently drops every search
+            # index: the documents survive but $vectorSearch returns nothing.
+            - { name: mongot, mountPath: /data/mongot }
+          # Atlas Local starts mongod, then mongot, then builds the replica set.
+          # A plain TCP check on 27017 goes green while mongot is still starting,
+          # and the first $vectorSearch then fails. Ask the server directly.
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - mongosh --quiet --eval "db.adminCommand('ping').ok" | grep -q 1
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 30
+          resources:
+            requests: { cpu: "250m", memory: ${MONGO_MEM_REQ} }   # per LAB_PROFILE
+            limits:   { cpu: "2",    memory: 2Gi }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+    - metadata:
+        name: config
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 100Mi
+    - metadata:
+        name: mongot
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

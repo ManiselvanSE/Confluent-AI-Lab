@@ -1,0 +1,32 @@
+# A toolbox pod for the Kafka CLI (kafka-console-consumer, kafka-get-offsets, ...).
+#
+# The lab's scripts used to `kubectl exec` these tools inside the broker container.
+# Each starts a JVM (200-400 MiB) inside kafka-0's 2 GiB limit next to a broker using
+# ~1.3-1.8 GiB, and two at once OOM-killed the broker (seen 2026-11-17). Clients
+# belong in their own pod, with their own memory. Rendered by scripts/03-platform.sh.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-tools
+  namespace: confluent
+  labels: { lab: cp-fraud-lab }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: kafka-tools }
+  template:
+    metadata:
+      labels: { app: kafka-tools }
+    spec:
+      terminationGracePeriodSeconds: 2
+      containers:
+        - name: tools
+          image: confluentinc/cp-server:${CP_VERSION}   # same image as the broker: no extra pull
+          command: ["sleep", "infinity"]
+          env:
+            # Small heaps: several tools may run at once (watch screens + scripts).
+            - { name: KAFKA_HEAP_OPTS, value: "-Xms64m -Xmx256m" }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits:   { cpu: "1", memory: 1536Mi }

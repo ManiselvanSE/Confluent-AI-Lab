@@ -1,0 +1,70 @@
+# CMF control-plane objects, declared as CFK Day-2 custom resources.
+#
+# These could equally be created with `confluent flink environment create` over
+# the REST API. They are CRs here so that `kubectl apply` is the single way to
+# converge the lab, and so an attendee who breaks something can re-apply rather
+# than replay a sequence of CLI calls.
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: CMFRestClass
+metadata:
+  name: default
+  namespace: confluent
+spec:
+  cmfRest:
+    # The chart's in-cluster Service. No authentication: CMF is reachable only
+    # from inside this kind node and through the localhost:8080 port mapping.
+    endpoint: http://cmf-service.confluent.svc.cluster.local:80
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: FlinkEnvironment
+metadata:
+  name: fraud-env
+  namespace: confluent
+spec:
+  # Flink job pods land in their own namespace, so `kubectl get pods -n flink`
+  # during the demo shows only the pipeline, not 10 lines of platform noise.
+  kubernetesNamespace: flink
+  cmfRestClassRef:
+    name: default
+    namespace: confluent
+  statementDefaults:
+    detached:
+      flinkConfiguration:
+        # CMF REJECTS a streaming INSERT INTO outright if no checkpoint interval
+        # is set. 10s also means the demo recovers visibly fast when a
+        # TaskManager is killed to show fault tolerance.
+        execution.checkpointing.interval: 10s
+    interactive:
+      flinkConfiguration:
+        execution.checkpointing.interval: 10s
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: FlinkComputePool
+metadata:
+  name: fraud-pool
+  namespace: confluent
+spec:
+  # DEDICATED: every statement gets its own Flink cluster (1 JobManager +
+  # 1 TaskManager). That is the memory-expensive choice, but it is also the one
+  # that lets the workshop stop and restart one stage without disturbing the
+  # others -- which the governance demo depends on.
+  type: DEDICATED
+  flinkEnvironment: fraud-env
+  cmfRestClassRef:
+    name: default
+    namespace: confluent
+  clusterSpec:
+    # Must match the Flink line of the image below; CMF does not check.
+    flinkVersion: v2_3
+    image: confluentinc/cp-flink-sql:2.3-cmf2.5-cp1
+    # No serviceAccount here: CMF 2.5 rejects a clusterSpec that sets one
+    # ("The ComputePool clusterSpec must not contain a service account").
+    jobManager:
+      resource:
+        cpu: 0.5
+        memory: 1024m
+    taskManager:
+      resource:
+        cpu: 1.0
+        memory: 1024m

@@ -1,0 +1,70 @@
+# In-cluster Ollama -- OLLAMA_MODE=cluster only.
+#
+# The default (OLLAMA_MODE=host) runs Ollama natively on the laptop: on Apple
+# Silicon that uses the GPU and takes no Docker memory. Use this manifest where
+# pods cannot reach the host (Linux kind without host-gateway, a shared cloud
+# cluster). CPU inference: measured 7.8 s per verdict-sized call with qwen2.5:1.5b, which is
+# fine for a Naples spike every 4-5 min (about 30 verdicts); budget ~3 GiB of memory.
+#
+# scripts/06-gateway.sh pulls the model into the PVC after the pod is up.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  namespace: agentgateway-system
+  labels: { lab: cp-fraud-lab }
+spec:
+  selector: { app: ollama }
+  ports:
+    - { name: http, port: 11434, targetPort: 11434 }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ollama-models
+  namespace: agentgateway-system
+  labels: { lab: cp-fraud-lab }
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama
+  namespace: agentgateway-system
+  labels: { lab: cp-fraud-lab }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # RWO volume
+  selector:
+    matchLabels: { app: ollama }
+  template:
+    metadata:
+      labels: { app: ollama }
+    spec:
+      containers:
+        - name: ollama
+          image: ollama/ollama:0.40.16
+          ports:
+            - { name: http, containerPort: 11434 }
+          env:
+            - { name: OLLAMA_KEEP_ALIVE, value: "24h" }   # keep the model loaded between anomalies
+            - { name: OLLAMA_NUM_PARALLEL, value: "2" }   # matches the agent's 2 async threads
+          volumeMounts:
+            - { name: models, mountPath: /root/.ollama }
+          readinessProbe:
+            httpGet: { path: /api/version, port: 11434 }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            # per LAB_PROFILE (scripts/lib.sh): lite 2Gi (qwen2.5:1.5b ~1.7 GiB loaded),
+            # full 6Gi (qwen2.5:7b ~5.7 GiB loaded). Rendered by scripts/06-gateway.sh.
+            requests: { cpu: "1",  memory: "${OLLAMA_MEM_REQ}" }
+            limits:   { cpu: "4",  memory: 8Gi }
+      volumes:
+        - name: models
+          persistentVolumeClaim: { claimName: ollama-models }

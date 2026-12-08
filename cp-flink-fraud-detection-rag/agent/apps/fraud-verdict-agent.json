@@ -1,0 +1,36 @@
+{
+  "apiVersion": "cmf.confluent.io/v1",
+  "kind": "FlinkApplication",
+  "metadata": { "name": "fraud-verdict-agent" },
+  "spec": {
+    "image": "cp-fraud-lab/fraud-verdict-agent:0.1.0",
+    "flinkVersion": "v2_3",
+    "serviceAccount": "flink",
+    "flinkConfiguration": {
+      "taskmanager.numberOfTaskSlots": "1",
+      "execution.checkpointing.interval": "10s",
+      "state.checkpoints.dir": "file:///tmp/flink-checkpoints"
+    },
+    "jobManager": { "resource": { "memory": "1024m", "cpu": 0.3 } },
+    "taskManager": { "resource": { "memory": "${AGENT_TM_MEM}", "cpu": 0.5 } },
+    "podTemplate": {
+      "spec": {
+        "containers": [{
+          "name": "flink-main-container",
+          "imagePullPolicy": "Never",
+          "env": [
+            { "name": "GATEWAY_URL", "value": "http://agentgateway.agentgateway-system.svc.cluster.local:3000" },
+            { "name": "AGENT_ID", "value": "fraud-verdict-agent" }
+          ]
+        }]
+      }
+    },
+    "job": {
+      "jarURI": "local:///opt/flink/usrlib/fraud-jobs.jar",
+      "entryClass": "io.confluent.lab.fraud.verdict.FraudVerdictJob",
+      "state": "running",
+      "parallelism": 1,
+      "upgradeMode": "stateless"
+    }
+  }
+}

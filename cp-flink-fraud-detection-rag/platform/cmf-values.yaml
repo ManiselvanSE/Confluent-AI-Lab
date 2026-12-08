@@ -1,0 +1,66 @@
+# Helm values for Confluent Manager for Apache Flink 2.5.0 -- laptop profile.
+#
+# The single most important thing in this file is `sharedCompilers`.
+#
+# By default CMF runs TWO SQL compiler sidecars in its pod -- one for the Flink
+# 1.19 line on port 8095 and one for 2.3 on 8096 -- and each defaults to a 2Gi
+# memory limit. Together with the 2Gi CMF container that is ~6Gi before a single
+# Flink job exists, which is more than a third of a 16Gi Docker VM.
+#
+# This lab runs Flink 2.3 and nothing else (it is the only line where the SQL
+# stage and Flink Agents 0.4.0 can share a runtime), so the 1.19 compiler is
+# pure overhead. Declaring sharedCompilers REPLACES the default list, leaving
+# just the 2.3 compiler.
+#
+# Do not set `sharedCompilers: []` to save more: that compiles statements inside
+# the cmf container itself, and a compile that overruns memory then takes the
+# CMF API down with it rather than just restarting a sidecar.
+
+image:
+  repository: confluentinc
+  tag: 2.5.0
+
+# Requests sized to observed use (~1.2Gi for CMF + compiler at idle), limits
+# kept: the scheduler reserves requests, and on a 16-20 GiB laptop the chart
+# defaults left no room for the third pipeline stage.
+resources:
+  requests: { cpu: "500m", memory: ${CMF_MEM_REQ} }
+  limits:   { cpu: "2",    memory: 1536Mi }
+
+persistence:
+  create: true
+  dataVolumeCapacity: 5Gi
+
+cmf:
+  sql:
+    # Dev posture: relaxes the production guardrails that would otherwise reject
+    # the lab's statements (e.g. requiring explicit upgrade/state settings).
+    production: false
+    environmentCatalog:
+      enabled: true
+    # No artifact store, so no compile workers. Stage 2 (MongoDB RAG) runs as a
+    # FlinkApplication over Async I/O with the driver baked into its image,
+    # which is what the reference design specifies anyway -- Async I/O is DataStream API, not
+    # SQL, so there is no connector JAR for CMF to distribute.
+  artifacts:
+    enabled: false
+
+  statementService:
+    sharedCompilers:
+      - version: "2.3"
+        port: 8096
+        maxConcurrentCompiles: 4
+        resources:
+          requests: { memory: ${CMF_COMPILER_MEM_REQ} }   # peaks only while compiling
+          limits:   { memory: 2Gi }
+
+  # CMF's built-in MCP server, read-only. Lets an assistant answer "is the
+  # anomaly statement RUNNING, and what is its lag?" during the workshop
+  # without anyone leaving the terminal. Write tools stay off.
+  mcp:
+    enabled: true
+    writeTools:
+      enabled: false
+
+  telemetry:
+    enabled: false
