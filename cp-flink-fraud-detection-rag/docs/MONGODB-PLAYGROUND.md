@@ -4,6 +4,8 @@ Hands-on ways to explore the policy knowledge base that stage 2 searches for eve
 claim: browse it, compare keyword and semantic search, run `$vectorSearch` yourself, and add a
 policy of your own in a sandbox. Every command below was tested on a running lab (zsh and bash).
 
+To add a policy for real, see [`ADD-POLICY.md`](ADD-POLICY.md).
+
 Prerequisite: the lab is deployed ([`DEPLOY.md`](DEPLOY.md)) and `./scripts/verify.sh` passes.
 Run the commands from the lab folder.
 
