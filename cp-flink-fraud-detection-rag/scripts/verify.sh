@@ -45,8 +45,15 @@ sleep 30   # let the rest of the spike drain through stage 3
 [ "$(count claims-enriched)" -gt "$e0" ] && pass "stage 2 enriched claims (+$(( $(count claims-enriched) - e0 )))" || fail "stage 2 produced nothing"
 [ "$(count claims-reviewed)" -gt "$r0" ] && pass "stage 3 produced verdicts (+$(( $(count claims-reviewed) - r0 )))" || fail "stage 3 produced nothing"
 
-flagged_cities=$(records claims-flagged | jq -r .city | sort -u | tr '\n' ' ')
-[ "$flagged_cities" = "Naples " ] && pass "only Naples flagged" || fail "flagged cities: $flagged_cities(expected only Naples)"
+# Only the windows flagged during THIS run (claims-flagged has one partition, so f0 is its
+# start offset). Reading the whole topic made one old false positive fail every later run
+# until retention removed it. Stage 1 can flag a random burst in another city now and then
+# (tested 2026-12-08: Bradenton, 21 claims in one window by chance); this checks the spike.
+f1=$(count claims-flagged)
+flagged_cities=$(kafka_tool kafka-console-consumer --bootstrap-server "$KAFKA_INTERNAL" --topic claims-flagged \
+    --partition 0 --offset "$f0" --max-messages $(( f1 - f0 )) --timeout-ms 6000 2>/dev/null \
+  | LC_ALL=C grep -a '{' | LC_ALL=C sed 's/^[^{]*//' | jq -r .city | sort -u | tr '\n' ' ')
+[ "$flagged_cities" = "Naples " ] && pass "only Naples flagged during this run" || fail "flagged cities during this run: $flagged_cities(expected only Naples)"
 with_ctx=$(records claims-enriched | tail -20 | jq -s '[.[] | select((.policy_context | length) > 0)] | length')
 [ "${with_ctx:-0}" -gt 0 ] && pass "policy context attached (RAG): $with_ctx of the last 20 claims" || fail "no policy context on enriched claims"
 verdicts=$(records claims-reviewed | jq -r .verdict | sort | uniq -c | tr '\n' ' ')
