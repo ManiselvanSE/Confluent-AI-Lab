@@ -29,7 +29,7 @@ anyone with their own key; nothing in the lab requires it.
 > end-to-end flow), or the step-by-step guide [`docs/DEPLOY.md`](docs/DEPLOY.md). New to Flink or AI? Read the visual guide
 > [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Explore the vector database:
 > [`docs/MONGODB-PLAYGROUND.md`](docs/MONGODB-PLAYGROUND.md); add a policy document:
-> [`docs/ADD-POLICY.md`](docs/ADD-POLICY.md). What a production build adds:
+> [`docs/ADD-POLICY.md`](docs/ADD-POLICY.md); upload a policy PDF: [`docs/ADD-PDF.md`](docs/ADD-PDF.md). What a production build adds:
 > [Lab vs production design](#lab-vs-production-design).
 
 ---
@@ -122,7 +122,7 @@ TOPIC=claims-dlq ./scripts/watch-verdicts.sh
 
 More: [Explore the running lab](#explore-the-running-lab), the vector database in
 [`docs/MONGODB-PLAYGROUND.md`](docs/MONGODB-PLAYGROUND.md), adding a policy in
-[`docs/ADD-POLICY.md`](docs/ADD-POLICY.md).
+[`docs/ADD-POLICY.md`](docs/ADD-POLICY.md), uploading a policy PDF in [`docs/ADD-PDF.md`](docs/ADD-PDF.md).
 
 ### 6. Reset, restart, tear down
 
@@ -573,4 +573,6 @@ docs/DEPLOY.md              step-by-step deployment guide
 docs/ARCHITECTURE.md        visual guide for newcomers (Mermaid diagrams)
 docs/MONGODB-PLAYGROUND.md  hands-on: Compass, mongosh, vector search, add your own policy
 docs/ADD-POLICY.md          how the policy corpus is loaded, and how to add a policy document
+docs/ADD-PDF.md             upload a policy PDF as vector-searchable chunks (scripts/load-pdf.sh)
+corpus/                     sample policy PDF for docs/ADD-PDF.md
 ```

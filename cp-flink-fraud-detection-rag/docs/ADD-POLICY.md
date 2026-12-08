@@ -3,7 +3,8 @@
 How the policy corpus gets into MongoDB, and two ways to add a policy of your own: permanently
 (rebuild the corpus) or live (insert one document). Both were tested on a running lab.
 
-Related: browse and search the corpus in [`MONGODB-PLAYGROUND.md`](MONGODB-PLAYGROUND.md).
+Related: browse and search the corpus in [`MONGODB-PLAYGROUND.md`](MONGODB-PLAYGROUND.md); upload a whole
+policy PDF in [`ADD-PDF.md`](ADD-PDF.md).
 
 ---
 
