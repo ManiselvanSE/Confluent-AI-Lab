@@ -27,7 +27,8 @@ anyone with their own key; nothing in the lab requires it.
 >
 > **Start here:** deploy with the step-by-step guide [`docs/DEPLOY.md`](docs/DEPLOY.md), then
 > [explore the running lab](#explore-the-running-lab). New to Flink or AI? Read the visual guide
-> [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). What a production build adds:
+> [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Explore the vector database:
+> [`docs/MONGODB-PLAYGROUND.md`](docs/MONGODB-PLAYGROUND.md). What a production build adds:
 > [Lab vs production design](#lab-vs-production-design).
 
 ---
@@ -306,7 +307,7 @@ Embeddings always stay on the local model, because Anthropic has no embeddings A
 | agentgateway (admin/UI) | `http://localhost:15000/ui` | — |
 | MongoDB | `localhost:27017` | `mongodb.mongodb.svc.cluster.local:27017` |
 | Kafka UI (optional: `./scripts/kafka-ui.sh`) | `http://localhost:8085` | `kafka-ui.confluent.svc.cluster.local:8080` |
-| MongoDB in Compass | `mongodb://lab:labpass@localhost:27017/?directConnection=true&authSource=admin` | — |
+| MongoDB in Compass | `mongodb://lab:labpass@127.0.0.1:27017/?directConnection=true&authSource=admin` | — |
 | Ollama (host mode) | `http://localhost:11434` | `host.docker.internal:11434` |
 
 ---
@@ -322,7 +323,7 @@ claim is logged with its expected verdict). Then:
 | **One claim, every hop**: the claim on each Kafka topic, the RAG query and embedding, the MongoDB chunks retrieved, the exact LLM prompt, the model's raw answer, the guardrail and the final verdict | `PAUSE=1 ./scripts/explain-claim.sh INELIGIBLE_ITEMS` (Enter advances a step). Other scenarios: `SHARED_CREDENTIALS`, `NOT_PRIMARY_RESIDENCE`, `PII_IN_NARRATIVE`, `NO_INSPECTION`, `OVER_CEILING`, … · candidates: `./scripts/explain-claim.sh --list INELIGIBLE_ITEMS` · a different one: `PICK=random …` or pass a `CLM-…` id |
 | The same claim across the topics, compact | `./scripts/trace-claim.sh` |
 | Live verdicts, colour-coded | `./scripts/watch-verdicts.sh` · claims without a verdict: `TOPIC=claims-dlq ./scripts/watch-verdicts.sh` |
-| Semantic search over the policy corpus | `./scripts/policy-search.sh "beach condo, we live in Ohio"` · `--list` · `--id "IAPPG-LAB 7.1"` |
+| Semantic search over the policy corpus | `./scripts/policy-search.sh "beach condo, we live in Ohio"` · `--list` · `--id "IAPPG-LAB 7.1"` · more in [`docs/MONGODB-PLAYGROUND.md`](docs/MONGODB-PLAYGROUND.md) |
 | Kafka topics, messages, schemas, consumer lag | `./scripts/kafka-ui.sh`, then http://localhost:8085 |
 | Flink statement and applications | http://localhost:8080 (CMF) |
 | LLM tokens per workload identity | `./scripts/token-usage.sh` |
@@ -466,4 +467,5 @@ agent/                      STAGES 2 + 3 (one Maven project, two images)
 scripts/                    00..09 setup, helpers, 90/91 offline bundle, 99 teardown; lib.sh profiles
 docs/DEPLOY.md              step-by-step deployment guide
 docs/ARCHITECTURE.md        visual guide for newcomers (Mermaid diagrams)
+docs/MONGODB-PLAYGROUND.md  hands-on: Compass, mongosh, vector search, add your own policy
 ```
