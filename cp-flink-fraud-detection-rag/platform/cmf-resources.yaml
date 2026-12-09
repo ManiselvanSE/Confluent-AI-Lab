@@ -67,4 +67,9 @@ spec:
     taskManager:
       resource:
         cpu: 1.0
-        memory: 1024m
+        # Per memory profile (scripts/lib.sh): 2048m on full, 1024m on lite. Stage 1's
+        # OVER-window state lives on the heap and grows; at 1 GiB the task heap is only
+        # ~25 MB (537 MB at 2 GiB), and after ~20 h the TaskManager missed heartbeats (GC
+        # pressure on a full node); its replacement could not restore the pod-local checkpoint.
+        # Applied by scripts/04-cmf.sh (rendered), not with a plain kubectl apply.
+        memory: ${DETECT_TM_MEM}

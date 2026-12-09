@@ -310,7 +310,8 @@ The whole pipeline uses ~11.7 GiB of real memory. Kubernetes schedules on reques
 | **lite** | 12–17 GiB | ~11.3 GiB (73% of a 15.6 GiB VM) | `qwen2.5:1.5b` |
 
 The profile is detected automatically. Override with `LAB_PROFILE=full|lite` and
-`OLLAMA_MODEL=…`. Lite lowers requests only; limits and heaps are unchanged. On a 16 GB Mac,
+`OLLAMA_MODEL=…`. Lite lowers requests only; limits and heaps are unchanged, except the stage 1
+TaskManager: 2 GiB on full (537 MB task heap), 1 GiB on lite (`DETECT_TM_MEM` in `scripts/lib.sh`). On a 16 GB Mac,
 lite is tight, so close other memory-heavy apps. While the pipeline runs, ad-hoc SQL
 statements may sit `PENDING` for lack of memory; use `scripts/watch-verdicts.sh` instead.
 

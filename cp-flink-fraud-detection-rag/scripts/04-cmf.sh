@@ -25,7 +25,7 @@ done
 ok "CMF API is up"
 
 say "environment + compute pool"
-k apply -f "$LAB_ROOT/platform/cmf-resources.yaml"
+render "$LAB_ROOT/platform/cmf-resources.yaml" | k apply -f -   # fills ${DETECT_TM_MEM} for the profile
 
 # CFK reconciles these through the CMF REST API, so readiness is reported on the
 # CR status rather than by a pod appearing.
@@ -37,6 +37,13 @@ for cr in flinkenvironment/fraud-env flinkcomputepool/fraud-pool; do
   # the CMFRestClass it references ("endpoint is not set"), and CFK retries. Only
   # give up at the deadline, reporting CMF's last error message.
   until state=$(k -n "$NS_CONFLUENT" get "$cr" -o jsonpath='{.status.cfkInternalState}' 2>/dev/null); [ "$state" = "CREATED" ]; do
+    # CMF refuses to change a compute pool (e.g. a new TaskManager size) while a statement
+    # runs on it. Not transient: say how to apply the change instead of waiting 5 minutes.
+    if k -n "$NS_CONFLUENT" get "$cr" -o jsonpath='{.status.cmfSync.errorMessage}' 2>/dev/null | grep -q 'non-updatable phase'; then
+      die "$cr: CMF won't change the pool while stage 1 runs. Apply it with:
+      curl -s -X DELETE http://localhost:8080/cmf/api/v1/environments/fraud-env/statements/detect-anomalies
+      ./scripts/04-cmf.sh && ./scripts/08-detect.sh"
+    fi
     [ "$(date +%s)" -lt "$deadline" ] || die "$cr never reached CREATED (state ${state:-none}): $(k -n "$NS_CONFLUENT" get "$cr" -o jsonpath='{.status.cmfSync.errorMessage}')"
     sleep 5
   done
