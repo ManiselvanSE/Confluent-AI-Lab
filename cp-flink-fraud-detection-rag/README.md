@@ -20,10 +20,12 @@ It ends with the governance demo: the platform team revokes the agent's LLM acce
 at no cost. All testing was done this way. Claude is an *optional, untested* alternative for
 anyone with their own key; nothing in the lab requires it.
 
-> **Status (2026-11-17, v1.3):** a clean install, from teardown through `00`–`09` and
-> `scripts/verify.sh`, passed all 16 checks in 28 minutes, with attendee defaults (lite
-> profile, `qwen2.5:1.5b`): all three stages, the revoke, the PII guard, the per-identity
-> token budget and the token metrics.
+> **Status (2026-12-10, v1.4):** a clean install, from teardown through `00`–`09` and
+> `scripts/verify.sh`, passed all 16 checks: ~24 minutes to a running pipeline, ~30 with
+> `verify.sh` (Apple Silicon, full profile: Docker 23 GiB, `qwen2.5:7b`). All three stages,
+> the revoke, the PII guard, the per-identity token budget and the token metrics; 66 of 66
+> decided claims matched their expected verdict. (v1.3, 2026-11-17: 16/16 on the lite
+> profile with `qwen2.5:1.5b`, 28 minutes.)
 >
 > **Start here:** the [Quick start](#quick-start-set-up-and-run-the-end-to-end-flow) below (set up and run the
 > end-to-end flow), or the step-by-step guide [`docs/DEPLOY.md`](docs/DEPLOY.md). New to Flink or AI? Read the visual guide
@@ -38,6 +40,12 @@ anyone with their own key; nothing in the lab requires it.
 
 About **10 minutes of installs (once)**, **~22 minutes to deploy**, **~6 minutes to verify**. The
 step-by-step version with checks and fixes for each step is [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
+> **What you need:** Docker Desktop with **18+ GiB of memory (12 GiB minimum)**, about **40 GB of
+> free disk**, and about **11 GB of downloads** on the first run (container images and the local AI
+> models). Tested end to end on **Apple Silicon Macs**; 16 GB Macs, Intel Macs and Linux are
+> expected to work but not tested end to end ([Supported environments](#supported-environments)).
+> Questions or problems: [GitHub issues](https://github.com/ManiselvanSE/Confluent-AI-Lab/issues).
 
 ### 1. Install the tools (once)
 
@@ -464,6 +472,7 @@ shared cluster with `OLLAMA_MODE=cluster` or Claude.
 | Test | Result |
 |---|---|
 | Clean install, teardown → `00`–`09` → `verify.sh` (lite profile, `qwen2.5:1.5b`) | ✅ 16/16 checks: 24 min (v1.0), 25 min (v1.1, own namespaces), 24 min (v1.2, kafka-tools pod), 28 min (v1.3, restart-safe) |
+| Clean install, teardown → `00`–`09` → `verify.sh` (full profile, `qwen2.5:7b`, v1.4) | ✅ 16/16 checks, ~30 min (2026-12-10); found and fixed a host-port conflict (an SSH tunnel on 8081) that `00-preflight.sh` now detects |
 | **16 GB laptop simulation**: kind node capped at 12 GiB real memory, `verify.sh` under the cap | ✅ 16/16; peak 10.8 GiB; 0 OOM kills, 0 restarts |
 | In-cluster Ollama (`OLLAMA_MODE=cluster`) | ✅ models pulled in-cluster in ~3 min; all gateway checks; 7.8 s per verdict-sized call on CPU (vs ~1 s on the Mac GPU); pod 1.7 GiB |
 | Offline bundles (`90-bundle-images.sh`) | ✅ arm64 14 GB, amd64 19 GB (incl. ~6 GB of Apache-2.0 models), 17 image archives each, nothing missing vs the running cluster |

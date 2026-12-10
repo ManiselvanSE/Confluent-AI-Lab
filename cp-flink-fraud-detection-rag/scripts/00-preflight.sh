@@ -84,6 +84,29 @@ else
   warn "could not measure Docker VM disk (node image not pulled yet) -- skipping"
 fi
 
+say "host ports"
+# The lab publishes these on all interfaces (kind/cluster.yaml). Another program listening on
+# 127.0.0.1 / ::1 (an SSH tunnel, another local stack) takes precedence for "localhost", so the
+# lab's scripts and your browser would silently reach THAT service instead (seen: an ssh tunnel
+# on 8081 answering with another Schema Registry). Docker's own listeners, and the lab's
+# kubectl port-forward for the Kafka UI, are not conflicts.
+if command -v lsof >/dev/null; then
+  for p in 8080:block:CMF 3000:block:agentgateway 27017:block:MongoDB 30092:block:Kafka 30093:block:Kafka \
+           8081:warn:"Schema Registry" 15000:warn:"agentgateway UI" 8085:warn:"Kafka UI"; do
+    port=${p%%:*}; rest=${p#*:}; level=${rest%%:*}; what=${rest#*:}
+    others=$({ lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true; } \
+      | awk 'NR > 1 && $1 !~ /^(com\.docke|docker|vpnkit|kubectl)/ {print $1 " (pid " $2 ")"}' | sort -u | tr '\n' ' ')
+    if [ -z "$others" ]; then ok "port $port free for $what"
+    elif [ "$level" = block ]; then
+      warn "port $port ($what) is taken by: $others-- the lab's scripts would reach it instead. Stop it and re-run."; fail=1
+    else
+      warn "port $port ($what) is taken by: $others-- localhost:$port will reach it, not the lab's $what (the lab still works)."
+    fi
+  done
+else
+  warn "lsof not found -- skipping the host port check"
+fi
+
 say "network reachability"
 for host in packages.confluent.io hub.docker.com repo1.maven.org pypi.org ollama.com; do
   if curl -sf -o /dev/null --max-time 8 "https://$host" 2>/dev/null; then ok "$host"

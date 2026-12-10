@@ -1,11 +1,12 @@
-# Deploy the lab: step-by-step guide for workshop attendees
+# Deploy the lab: step-by-step guide
 
 Follow the steps in order. Each step tells you **what it does**, **how long it takes**, **what
 success looks like**, and **what to do if it fails**.
 
-> **Do this BEFORE the workshop day.** The full setup takes about **30 minutes** on a fast
-> connection (images and AI models are downloaded the first time). If any step fails and the
-> fix below doesn't help, contact the workshop organiser *before* the session.
+> The full setup takes about **30 minutes** on a fast connection (images and AI models are
+> downloaded the first time). If a step fails and the [troubleshooting](#troubleshooting) table
+> doesn't help, [open an issue](https://github.com/ManiselvanSE/Confluent-AI-Lab/issues) with the output of the failing step and of
+> `./scripts/verify.sh`.
 
 What you'll build, on your own laptop: a Kubernetes cluster (kind) running Confluent Platform
 (Kafka, Schema Registry, Flink) and a three-stage AI fraud-detection pipeline, with AI models
@@ -70,12 +71,6 @@ ollama pull nomic-embed-text    # embedding model for the search step
 
 ## Step 2: Get the lab
 
-Either unpack the workshop package:
-```bash
-tar -xzf cp_fraud_lab-v1.3.tar.gz
-cd cp_fraud_lab
-```
-or clone it from GitHub:
 ```bash
 git clone https://github.com/ManiselvanSE/Confluent-AI-Lab.git
 cd Confluent-AI-Lab/cp-flink-fraud-detection-rag
@@ -88,8 +83,9 @@ cd Confluent-AI-Lab/cp-flink-fraud-detection-rag
 
 ## Step 3 (optional): Offline bundle for slow networks
 
-If the organiser gave you an offline bundle (`bundle/` for Apple Silicon, `bundle-amd64/` for
-Intel/x86), copy it into the lab folder as `bundle/`. You'll load it in Step 5. It replaces
+If you have an offline bundle (built once on a well-connected machine with
+`./scripts/90-bundle-images.sh`, see [Offline install](../README.md#offline-install-image-bundle);
+`bundle/` for Apple Silicon, `bundle-amd64/` for Intel/x86), copy it into the lab folder as `bundle/`. You'll load it in Step 5. It replaces
 ~6 GB of image downloads and includes the AI models. Skip this step if you have good internet.
 
 ---
@@ -248,10 +244,10 @@ generator (`kubectl -n flink rollout restart deploy/claims-generator`) and re-ru
 **What it does:** 16 automatic checks covering every stage, the AI verdicts, the PII guard, the
 token metrics and the kill switch. It waits through one Naples spike.
 
-✅ **Success:** `verify: all checks passed` → **you're ready for the workshop.** 🎉
+✅ **Success:** `verify: all checks passed` → **the lab is ready to explore.** 🎉
 
 ❌ **Any `FAIL`:** see the troubleshooting table below, re-run the matching step, then re-run
-`verify.sh`. Still failing? Send the organiser the output.
+`verify.sh`. Still failing? [Open an issue](https://github.com/ManiselvanSE/Confluent-AI-Lab/issues) with the output.
 
 ---
 
@@ -307,8 +303,9 @@ dashboard, run `./scripts/kafka-ui.sh` again.
 | `Ollama is not running` | `brew services start ollama` |
 | `kind cluster 'cp-fraud-lab' not found` | Docker isn't running, or another tool switched Docker's context: `docker context use desktop-linux` |
 | Nothing is flagged for a long time | The generator restarted or the laptop slept: wait for the next spike (every 4–5 min) or `kubectl -n flink rollout restart deploy/claims-generator` |
+| `kubectl -n flink get flinkdeployment` shows `detect-anomalies` **RESTARTING** (nothing flagged) | Its TaskManager pod was replaced and the new one cannot restore the old pod's local checkpoint. Re-create stage 1: `./scripts/08-detect.sh`, then `./scripts/verify.sh`. Same for stage 2 or 3: `STAGES=enricher ./scripts/09-pipeline.sh` / `STAGES=agent ./scripts/09-pipeline.sh` |
 | Slow image downloads | Use the offline bundle (Step 3) |
-| Anything else | Run `./scripts/verify.sh` and send the output to the organiser |
+| Anything else | Run `./scripts/verify.sh` and [open an issue](https://github.com/ManiselvanSE/Confluent-AI-Lab/issues) with the output |
 
 ## Timings (measured on an Apple Silicon Mac)
 

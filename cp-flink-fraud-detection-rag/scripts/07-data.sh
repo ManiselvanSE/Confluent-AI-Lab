@@ -20,7 +20,9 @@ done
 say "pipeline tables (flink/01-tables.sql)"
 run_sql_file tables "$LAB_ROOT/flink/01-tables.sql"
 for s in claims claims-flagged claims-enriched claims-reviewed claims-dlq; do
-  curl -sf "http://localhost:8081/subjects/$s-value/versions/latest" >/dev/null \
+  # Through the API server's service proxy, not localhost:8081: another program on that host
+  # port (e.g. an SSH tunnel) would answer for a different Schema Registry.
+  k get --raw "/api/v1/namespaces/$NS_CONFLUENT/services/schemaregistry:8081/proxy/subjects/$s-value/versions/latest" >/dev/null 2>&1 \
     || die "schema $s-value not registered"
 done
 ok "5 topics + schemas: claims, claims-flagged, claims-enriched, claims-reviewed, claims-dlq"
